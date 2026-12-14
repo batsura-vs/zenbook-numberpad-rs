@@ -30,6 +30,8 @@ jobs:
   build:
     needs: check
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,16 +39,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
-      - name: Check that the tag matches Cargo.toml
-        if: github.ref_type == 'tag'
+      - name: Determine release version and validate tag
+        id: version
         run: |
           version=$(cargo pkgid)
           version=${version##*#}
           version=${version##*@}
-          if [[ $GITHUB_REF_NAME != "v$version" ]]; then
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "::error::tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
             exit 1
           fi
+      - run: cargo test --locked --target x86_64-unknown-linux-musl
       - run: ./packaging/dist.sh
       - name: Check that the binary is static and starts
         run: |
@@ -65,7 +69,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -77,9 +81,26 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          set -euo pipefail
+          (cd dist && sha256sum --check ./*.sha256)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; leaving it unchanged."
+            exit 0
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "$RELEASE_TAG" --generate-notes
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+            # Do not publish a binary under an existing tag pointing to other source.
+            if git_sha=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>/dev/null); then
+              if [[ "$git_sha" != "$GITHUB_SHA" ]]; then
+                echo "::error::Existing tag $RELEASE_TAG does not match this commit"
+                exit 1
+              fi
+              gh release create "$RELEASE_TAG" dist/* --verify-tag --title "$RELEASE_TAG" --generate-notes
+            else
+              gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" --title "$RELEASE_TAG" --generate-notes
+            fi
           fi
