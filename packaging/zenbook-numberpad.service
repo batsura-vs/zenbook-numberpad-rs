@@ -1,5 +1,5 @@
 [Unit]
-Description=ASUS Zenbook UX3405CA NumberPad
+Description=ASUS Zenbook NumberPad
 PartOf=graphical-session.target
 StartLimitIntervalSec=30
 StartLimitBurst=4

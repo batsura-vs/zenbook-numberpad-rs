@@ -37,8 +37,8 @@ impl Driver {
         let mut led = Backlight::open(&nodes.hid)?;
         led.lock()?;
         led.set(0)?;
-        let keyboard = keyboard()?;
-        let pointer = Pointer::new(&source, &nodes.event, axes, &frame)?;
+        let keyboard = keyboard(nodes.model)?;
+        let pointer = Pointer::new(&source, &nodes.event, axes, &frame, nodes.model)?;
         let mut gestures = Gestures::new(layout);
         if !frame.idle() {
             gestures.discard_current();
@@ -190,7 +190,7 @@ fn run() -> io::Result<()> {
         (Some("--check"), None) => true,
         (Some("--help" | "-h"), None) => {
             println!(
-                "zenbook-numberpad [--check]\nWithout options, run the ASUS UX3405CA NumberPad driver.\n--check discovers devices and checks access without changing input or lighting."
+                "zenbook-numberpad [--check]\nWithout options, run the ASUS NumberPad driver for Zenbook 14 UX3405CA and UX325JA.\n--check discovers devices and checks access without changing input or lighting."
             );
             return Ok(());
         }

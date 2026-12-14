@@ -260,6 +260,15 @@ mod tests {
         })
     }
 
+    fn shorter_pad() -> Gestures {
+        Gestures::new(Layout {
+            min_x: 0,
+            min_y: 0,
+            width: 3987,
+            height: 1972,
+        })
+    }
+
     fn finger(x: i32, y: i32) -> Frame {
         Frame {
             slots: vec![Slot {
@@ -269,6 +278,25 @@ mod tests {
             }],
             clicked: false,
         }
+    }
+
+    #[test]
+    fn shorter_touchpad_maps_the_same_printed_grid() {
+        let short = shorter_pad();
+        let zone = |point| short.layout.zone_at(point, true);
+        assert_eq!(zone(Point { x: 3915, y: 91 }), Some(Zone::Toggle));
+        assert_eq!(zone(Point { x: 100, y: 100 }), Some(Zone::Brightness));
+        assert_eq!(
+            zone(Point { x: 3600, y: 700 }),
+            Some(Zone::Key(Key::KEY_BACKSPACE))
+        );
+        assert_eq!(zone(Point { x: 3600, y: 1200 }), Some(Zone::Percent));
+        assert_eq!(
+            zone(Point { x: 3600, y: 1700 }),
+            Some(Zone::Key(Key::KEY_KPEQUAL))
+        );
+        assert_eq!(zone(Point { x: 500, y: 1891 }), Some(Zone::Key(Key::KEY_0)));
+        assert_eq!(zone(Point { x: 500, y: 1892 }), None);
     }
 
     #[test]

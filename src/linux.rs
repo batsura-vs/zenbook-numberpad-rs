@@ -16,31 +16,52 @@ use evdev::{
 
 use crate::gesture::{Frame, Layout, Point, Slot, key_zones, keys_for};
 
-const HID_PREFIX: &str = "0018:093A:300C.";
-const PAD_NAME: &str = "ASUP1415:00 093A:300C Touchpad";
 const UINPUT: &str = "/dev/uinput";
+
+pub struct Model {
+    pub name: &'static str,
+    pub dmi: &'static str,
+    pub hid: &'static str,
+    pub pad: &'static str,
+}
+
+pub static MODELS: [Model; 2] = [
+    Model {
+        name: "UX3405CA",
+        dmi: "ASUS Zenbook 14 UX3405CA_UX3405CA",
+        hid: "0018:093A:300C.",
+        pad: "ASUP1415:00 093A:300C Touchpad",
+    },
+    Model {
+        name: "UX325JA",
+        dmi: "ZenBook UX325JA_UX325JA",
+        hid: "0018:04F3:3134.",
+        pad: "ASUE140A:00 04F3:3134 Touchpad",
+    },
+];
 
 pub struct Nodes {
     pub event: PathBuf,
     pub hid: PathBuf,
+    pub model: &'static Model,
 }
 
 impl Nodes {
     pub fn find() -> io::Result<Self> {
-        let model = read_to_string("/sys/class/dmi/id/product_name")?;
-        if model.trim() != "ASUS Zenbook 14 UX3405CA_UX3405CA" {
+        let product = read_to_string("/sys/class/dmi/id/product_name")?;
+        let Some(model) = MODELS.iter().find(|model| model.dmi == product.trim()) else {
             return Err(io::Error::other(format!(
                 "unsupported laptop: {}",
-                model.trim()
+                product.trim()
             )));
-        }
+        };
         for entry in read_dir("/sys/bus/hid/devices")? {
             let entry = entry?;
-            if !entry.file_name().to_string_lossy().starts_with(HID_PREFIX) {
+            if !entry.file_name().to_string_lossy().starts_with(model.hid) {
                 continue;
             }
             for input in children(&entry.path().join("input"), "input")? {
-                if read_to_string(input.join("name"))?.trim() == PAD_NAME
+                if read_to_string(input.join("name"))?.trim() == model.pad
                     && let Some(event) = children(&input, "event")?.into_iter().next()
                     && let Some(hid) = children(&entry.path().join("hidraw"), "hidraw")?
                         .into_iter()
@@ -49,13 +70,14 @@ impl Nodes {
                     return Ok(Self {
                         event: Path::new("/dev/input").join(event.file_name().unwrap()),
                         hid: Path::new("/dev").join(hid.file_name().unwrap()),
+                        model,
                     });
                 }
             }
         }
         Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("touchpad {PAD_NAME} not found"),
+            format!("touchpad {} not found", model.pad),
         ))
     }
 
@@ -201,10 +223,16 @@ impl Backlight {
     }
 
     fn report(&self, value: u8) -> io::Result<()> {
-        // UX3405CA vendor feature report 0x0d. Use HIDIOCSFEATURE(5) through
+        // ASUS NumberPad vendor feature report 0x0d. Use HIDIOCSFEATURE(5) through
         // the bound kernel driver. The i2c-hid driver owns the bus transaction.
         let mut bytes = [0x0d_u8, 0x14, 0x03, value, 0xad];
-        let result = unsafe { libc::ioctl(self.hid.as_raw_fd(), 0xc0054806, bytes.as_mut_ptr()) };
+        let result = unsafe {
+            libc::ioctl(
+                self.hid.as_raw_fd(),
+                0xc0054806_u32 as _,
+                bytes.as_mut_ptr(),
+            )
+        };
         if result < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -246,7 +274,7 @@ pub fn pad_state(source: &RawDevice) -> io::Result<(Axes, Layout, Frame, usize)>
         height: y.maximum() - y.minimum(),
     };
     if !(3500..=4500).contains(&layout.width)
-        || !(1950..=2600).contains(&layout.height)
+        || !(1900..=2600).contains(&layout.height)
         || slots.minimum() != 0
         || !(1..=15).contains(&slots.maximum())
         || !(0..=slots.maximum()).contains(&slots.value())
@@ -276,7 +304,7 @@ fn slot_values(source: &RawDevice, axis: Axis, count: usize) -> io::Result<Vec<i
     data[0] = i32::from(axis.0);
     // EVIOCGMTSLOTS: code followed by one i32 for every supported slot.
     let request = 0x8000450a | ((std::mem::size_of_val(data.as_slice()) as libc::c_ulong) << 16);
-    if unsafe { libc::ioctl(source.as_raw_fd(), request, data.as_mut_ptr()) } < 0 {
+    if unsafe { libc::ioctl(source.as_raw_fd(), request as _, data.as_mut_ptr()) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(data.split_off(1))
@@ -299,7 +327,7 @@ pub fn poll_source(source: &RawDevice, timeout: Option<Duration>) -> io::Result<
     Ok(fd.revents & libc::POLLIN != 0)
 }
 
-pub fn keyboard() -> io::Result<VirtualDevice> {
+pub fn keyboard(model: &Model) -> io::Result<VirtualDevice> {
     let mut keys = AttributeSet::<Key>::new();
     // udev recognizes a keyboard from its standard key capabilities. Only the
     // keys in the NumberPad grid are emitted.
@@ -311,8 +339,9 @@ pub fn keyboard() -> io::Result<VirtualDevice> {
             keys.insert(*key);
         }
     }
+    let name = format!("ASUS {} NumberPad", model.name);
     VirtualDevice::builder()?
-        .name("ASUS UX3405CA NumberPad")
+        .name(&name)
         .with_keys(&keys)?
         .build()
 }
@@ -331,12 +360,19 @@ pub struct Pointer {
 }
 
 impl Pointer {
-    pub fn new(source: &RawDevice, path: &Path, axes: Axes, frame: &Frame) -> io::Result<Self> {
+    pub fn new(
+        source: &RawDevice,
+        path: &Path,
+        axes: Axes,
+        frame: &Frame,
+        model: &Model,
+    ) -> io::Result<Self> {
         let keys = source
             .supported_keys()
             .ok_or_else(|| io::Error::other("touchpad lacks button capabilities"))?;
+        let name = format!("ASUS {} NumberPad pointer", model.name);
         let mut builder = VirtualDevice::builder()?
-            .name("ASUS UX3405CA NumberPad pointer")
+            .name(&name)
             .input_id(source.input_id())
             .with_keys(keys)?
             .with_properties(source.properties())?;

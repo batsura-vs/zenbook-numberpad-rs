@@ -1,4 +1,6 @@
 # Access for the active local seat. Match only the NumberPad interfaces.
 SUBSYSTEM=="input", KERNEL=="event[0-9]*", ATTRS{name}=="ASUP1415:00 093A:300C Touchpad", TAG+="uaccess"
 SUBSYSTEM=="hidraw", KERNEL=="hidraw[0-9]*", KERNELS=="0018:093A:300C.*", ATTRS{modalias}=="hid:b0018g*v0000093Ap0000300C", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ATTRS{name}=="ASUE140A:00 04F3:3134 Touchpad", TAG+="uaccess"
+SUBSYSTEM=="hidraw", KERNEL=="hidraw[0-9]*", KERNELS=="0018:04F3:3134.*", ATTRS{modalias}=="hid:b0018g*v000004F3p00003134", TAG+="uaccess"
 SUBSYSTEM=="misc", KERNEL=="uinput", TAG+="uaccess", OPTIONS+="static_node=uinput"
